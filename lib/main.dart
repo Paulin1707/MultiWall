@@ -130,18 +130,51 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> showCreationError(Object error) async {
+    if (!mounted) return;
+    final diagnostic = error.toString();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Création impossible'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            'MultiWall n’a pas pu créer la session. Voici le détail technique à transmettre :\n\n$diagnostic',
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: diagnostic));
+              Navigator.pop(dialogContext);
+              message('Détail de l’erreur copié.');
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('Copier l’erreur'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Fermer'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> createSession() async {
     setState(() => loading = true);
 
     try {
-      final result = await Supabase.instance.client.rpc(
-        'create_multiwall_session',
-        params: {
-          'p_display_mode': displayMode,
-          'p_connection_type': connectionType,
-          'p_max_participants': 10,
-        },
-      );
+      final result = await Supabase.instance.client
+          .rpc(
+            'create_multiwall_session',
+            params: {
+              'p_display_mode': displayMode,
+              'p_connection_type': connectionType,
+              'p_max_participants': 10,
+            },
+          )
+          .timeout(const Duration(seconds: 25));
 
       final data = asMap(result);
 
@@ -171,7 +204,7 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     } catch (e) {
-      message('Erreur de création : $e');
+      await showCreationError(e);
     } finally {
       if (mounted) {
         setState(() => loading = false);
