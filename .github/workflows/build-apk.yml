@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/webrtc-mirror
+      - diagnostic/webrtc-crash
 
 permissions:
   contents: read
