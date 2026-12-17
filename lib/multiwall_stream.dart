@@ -29,6 +29,7 @@ class MultiWallStream {
 
   final SupabaseClient _db = Supabase.instance.client;
   final Map<String, RTCPeerConnection> _peers = {};
+  final Set<String> _offersInProgress = {};
   final Set<String> _handledSignals = {};
   static const int _maxRememberedSignals = 2000;
   static const int _maxQueuedIceCandidates = 256;
@@ -190,6 +191,9 @@ class MultiWallStream {
     if (!isOwner || _localStream == null) {
       throw StateError('La capture du propriétaire doit être active.');
     }
+    // The participant list refresh and the share-start flow can overlap.
+    // Never create two peer connections for the same receiver concurrently.
+    if (_offersInProgress.contains(participant)) return;
     if (_peers.containsKey(participant)) {
       if (!restart) return;
       final previous = _peers.remove(participant);
@@ -198,34 +202,46 @@ class MultiWallStream {
       _remoteDescriptionReady.remove(participant);
     }
 
-    final pc = await createPeerConnection(await _getRtcConfig());
-    _peers[participant] = pc;
-    _watchConnection(participant, pc);
-    for (final track in _localStream!.getTracks()) {
-      await pc.addTrack(track, _localStream!);
-    }
-    pc.onIceCandidate = (candidate) {
-      if (candidate.candidate != null && candidate.candidate!.isNotEmpty) {
-        unawaited(_sendSignal(
-          recipient: participant,
-          type: 'ice_candidate',
-          payload: {
-            'candidate': candidate.candidate,
-            'sdpMid': candidate.sdpMid,
-            'sdpMLineIndex': candidate.sdpMLineIndex,
-          },
-        ));
+    _offersInProgress.add(participant);
+    try {
+      onStatus?.call('Diagnostic : création de connexion WebRTC...');
+      final pc = await createPeerConnection(await _getRtcConfig());
+      _peers[participant] = pc;
+      _watchConnection(participant, pc);
+      pc.onIceCandidate = (candidate) {
+        if (candidate.candidate != null && candidate.candidate!.isNotEmpty) {
+          unawaited(_sendSignal(
+            recipient: participant,
+            type: 'ice_candidate',
+            payload: {
+              'candidate': candidate.candidate,
+              'sdpMid': candidate.sdpMid,
+              'sdpMLineIndex': candidate.sdpMLineIndex,
+            },
+          ).catchError((Object error) {
+            onStatus?.call('Diagnostic : envoi ICE impossible : $error');
+          }));
+        }
+      };
+      for (final track in _localStream!.getTracks()) {
+        onStatus?.call('Diagnostic : ajout de la piste vidéo...');
+        await pc.addTrack(track, _localStream!);
       }
-    };
 
-    final offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await _sendSignal(
-      recipient: participant,
-      type: 'offer',
-      payload: {'sdp': offer.sdp, 'type': offer.type},
-    );
-    onStatus?.call('Connexion proposée à un appareil');
+      onStatus?.call('Diagnostic : création de l’offre SDP...');
+      final offer = await pc.createOffer();
+      onStatus?.call('Diagnostic : installation de l’offre locale...');
+      await pc.setLocalDescription(offer);
+      onStatus?.call('Diagnostic : envoi de l’offre au récepteur...');
+      await _sendSignal(
+        recipient: participant,
+        type: 'offer',
+        payload: {'sdp': offer.sdp, 'type': offer.type},
+      );
+      onStatus?.call('Diagnostic : offre envoyée, attente de la réponse...');
+    } finally {
+      _offersInProgress.remove(participant);
+    }
   }
 
   Future<void> _pollSignals() async {
@@ -363,12 +379,14 @@ class MultiWallStream {
         onPointer?.call(x, y, payload['visible'] == true);
       }
     } else if (type == 'offer') {
+      onStatus?.call('Diagnostic : offre reçue, préparation du récepteur...');
       final previous = _peers.remove('owner');
       await previous?.close();
       // Do not clear queued ICE here: trickled candidates for this offer can
       // reach the receiver before the offer itself. They are drained only
       // after the new remote description has been installed.
       _remoteDescriptionReady.remove('owner');
+      onStatus?.call('Diagnostic : création de la connexion côté récepteur...');
       final pc = await createPeerConnection(await _getRtcConfig());
       _peers['owner'] = pc;
       _watchConnection('owner', pc);
@@ -393,10 +411,13 @@ class MultiWallStream {
         _peers.remove('owner');
         return;
       }
+      onStatus?.call('Diagnostic : installation de l’offre reçue...');
       await pc.setRemoteDescription(description);
       await _drainCandidates('owner', pc);
+      onStatus?.call('Diagnostic : création de la réponse SDP...');
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      onStatus?.call('Diagnostic : envoi de la réponse au téléphone hôte...');
       await _sendSignal(
         type: 'answer',
         payload: {'sdp': answer.sdp, 'type': answer.type},
@@ -512,6 +533,7 @@ class MultiWallStream {
       await pc.close();
     }
     _peers.clear();
+    _offersInProgress.clear();
     for (final timer in _reconnectTimers.values) {
       timer.cancel();
     }
