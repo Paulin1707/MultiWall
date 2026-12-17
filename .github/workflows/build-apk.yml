@@ -64,12 +64,22 @@ jobs:
               if permission_name not in s:
                   s = s.replace("<application", declaration + "\n    <application", 1)
 
-          service = """    <service android:name="de.julianassmann.flutter_background.IsolateHolderService" android:exported="false" android:foregroundServiceType="mediaProjection" />\n"""
+          service = """    <service android:name="de.julianassmann.flutter_background.IsolateHolderService" android:enabled="true" android:exported="false" android:foregroundServiceType="mediaProjection" />\n"""
           if "de.julianassmann.flutter_background.IsolateHolderService" not in s:
               s = s.replace("</application>", service + "  </application>", 1)
 
+          required_manifest_items = [
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+              'android:foregroundServiceType="mediaProjection"',
+              "de.julianassmann.flutter_background.IsolateHolderService",
+          ]
+          missing = [item for item in required_manifest_items if item not in s]
+          if missing:
+              raise SystemExit("Configuration MediaProjection incomplète : " + ", ".join(missing))
+
           p.write_text(s)
-          print("Configuration Android terminée.")
+          print("Configuration Android MediaProjection vérifiée.")
           PY
 
       - name: Get dependencies
