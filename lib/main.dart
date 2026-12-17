@@ -630,9 +630,12 @@ class _SessionPageState extends State<SessionPage> {
       );
       await transport.startOwnerCapture();
       stream = transport;
-      // loadParticipants() already offers accepted participants when a stream is active.
-      // Avoid a second concurrent offer pass immediately after capture starts.
+      // Diagnostic build: load the participant list without starting WebRTC offers.
+      // This isolates Android MediaProjection capture from native peer negotiation.
       await loadParticipants();
+      if (mounted) {
+        setState(() => streamStatus = 'Capture active — négociation WebRTC désactivée pour diagnostic.');
+      }
     } catch (e) {
       // A failure after Android grants capture permission must not leave the
       // MediaProjection stream or foreground service running in the background.
@@ -860,7 +863,8 @@ class _SessionPageState extends State<SessionPage> {
       if (noLongerAccepted.isNotEmpty) {
         lastWallLayoutSignature = null;
       }
-      await offerAcceptedParticipants();
+      // Diagnostic build: do not initiate WebRTC negotiation automatically.
+      // Re-enable offerAcceptedParticipants after capture and native crash are isolated.
     } catch (e) {
       message('Erreur de chargement : $e');
     } finally {
