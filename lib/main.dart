@@ -630,8 +630,9 @@ class _SessionPageState extends State<SessionPage> {
       );
       await transport.startOwnerCapture();
       stream = transport;
+      // loadParticipants() already offers accepted participants when a stream is active.
+      // Avoid a second concurrent offer pass immediately after capture starts.
       await loadParticipants();
-      await offerAcceptedParticipants();
     } catch (e) {
       // A failure after Android grants capture permission must not leave the
       // MediaProjection stream or foreground service running in the background.
