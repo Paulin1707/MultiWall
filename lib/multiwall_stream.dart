@@ -379,12 +379,14 @@ class MultiWallStream {
         onPointer?.call(x, y, payload['visible'] == true);
       }
     } else if (type == 'offer') {
+      onStatus?.call('Diagnostic : offre reçue, préparation du récepteur...');
       final previous = _peers.remove('owner');
       await previous?.close();
       // Do not clear queued ICE here: trickled candidates for this offer can
       // reach the receiver before the offer itself. They are drained only
       // after the new remote description has been installed.
       _remoteDescriptionReady.remove('owner');
+      onStatus?.call('Diagnostic : création de la connexion côté récepteur...');
       final pc = await createPeerConnection(await _getRtcConfig());
       _peers['owner'] = pc;
       _watchConnection('owner', pc);
@@ -409,10 +411,13 @@ class MultiWallStream {
         _peers.remove('owner');
         return;
       }
+      onStatus?.call('Diagnostic : installation de l’offre reçue...');
       await pc.setRemoteDescription(description);
       await _drainCandidates('owner', pc);
+      onStatus?.call('Diagnostic : création de la réponse SDP...');
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      onStatus?.call('Diagnostic : envoi de la réponse au téléphone hôte...');
       await _sendSignal(
         type: 'answer',
         payload: {'sdp': answer.sdp, 'type': answer.type},
