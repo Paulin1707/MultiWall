@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter_background/flutter_background.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'signaling_validation.dart';
@@ -26,6 +26,8 @@ class MultiWallStream {
   final void Function(double x, double y, bool visible)? onPointer;
   final void Function(int row, int column, int rows, int columns)? onWallLayout;
   final void Function(String status)? onStatus;
+
+  static const MethodChannel _captureService = MethodChannel('multiwall/capture_service');
 
   final SupabaseClient _db = Supabase.instance.client;
   final Map<String, RTCPeerConnection> _peers = {};
@@ -107,9 +109,7 @@ class MultiWallStream {
     if (!isOwner) throw StateError('Seul le propriétaire peut capturer l’écran.');
     if (_running) return;
 
-    // Android 14+ requires the user's MediaProjection consent before the
-    // mediaProjection foreground service is started. Initialize and start
-    // the service only after that consent has been granted.
+    // Obtain consent first, then start the dedicated Android foreground service.
     if (WebRTC.platformIsAndroid) {
       onStatus?.call('Autorisation de capture d’écran...');
       final captureGranted = await Helper.requestCapturePermission();
@@ -117,43 +117,11 @@ class MultiWallStream {
         throw StateError('Autorisation de partage d’écran refusée.');
       }
 
-      const config = FlutterBackgroundAndroidConfig(
-        notificationTitle: 'MultiWall',
-        notificationText: 'Partage de votre écran en cours',
-        notificationImportance: AndroidNotificationImportance.normal,
-        notificationIcon: AndroidResource(name: 'ic_launcher', defType: 'mipmap'),
-      );
-
-      onStatus?.call('Préparation du service Android de capture...');
-      final backgroundReady =
-          await FlutterBackground.initialize(androidConfig: config);
-      if (!backgroundReady) {
-        throw StateError(
-          'Android n’a pas autorisé l’initialisation du service de capture. '
-          'Vérifie les autorisations de notifications et réessaie.',
-        );
-      }
-
-      var backgroundEnabled = FlutterBackground.isBackgroundExecutionEnabled;
-      if (!backgroundEnabled) {
-        backgroundEnabled = await FlutterBackground.enableBackgroundExecution();
-      }
-
-      // Some Android builds need a short delay after the permission dialog
-      // before the foreground service becomes visible to MediaProjection.
-      if (!backgroundEnabled) {
-        await Future<void>.delayed(const Duration(seconds: 1));
-        backgroundEnabled = FlutterBackground.isBackgroundExecutionEnabled;
-      }
-      if (!backgroundEnabled) {
-        backgroundEnabled = await FlutterBackground.enableBackgroundExecution();
-      }
-      if (!backgroundEnabled ||
-          !FlutterBackground.isBackgroundExecutionEnabled) {
-        throw StateError(
-          'Le service Android de capture ne démarre pas. '
-          'La capture vidéo n’a pas été lancée.',
-        );
+      onStatus?.call('Démarrage du service Android de capture...');
+      final serviceStarted =
+          await _captureService.invokeMethod<bool>('start');
+      if (serviceStarted != true) {
+        throw StateError('Le service Android de capture n’a pas démarré.');
       }
     }
 
@@ -565,8 +533,12 @@ class MultiWallStream {
       await _localStream!.dispose();
       _localStream = null;
     }
-    if (WebRTC.platformIsAndroid && FlutterBackground.isBackgroundExecutionEnabled) {
-      await FlutterBackground.disableBackgroundExecution();
+    if (WebRTC.platformIsAndroid) {
+      try {
+        await _captureService.invokeMethod<void>('stop');
+      } catch (_) {
+        // Android may already have stopped the foreground service.
+      }
     }
     onStatus?.call('Partage arrêté');
   }
